@@ -76,6 +76,10 @@ flowchart LR
 app/
   api.py                  HTTP 接口与会话初始化
   main.py                 工作流节点、模型调用和检查点
+  prompts/
+    templates.py          提示词模板
+  utils/
+    api_errors.py         接口公共异常处理
   scoring.py              数据契约、评价校验与分数计算
 frontend-web/
   index.html              Vue 页面与交互
