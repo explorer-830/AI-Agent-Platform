@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 from openai import APITimeoutError
-from app.utils import api_errors
+from backend.utils import api_errors
 
 
 class ApiErrorTests(unittest.TestCase):

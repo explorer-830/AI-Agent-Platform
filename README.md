@@ -73,19 +73,28 @@ flowchart LR
 | unittest | 评分与工作流自动化测试 |
 
 ```text
-app/
-  api.py                  HTTP 接口与会话初始化
-  main.py                 工作流节点、模型调用和检查点
-  prompts/
-    templates.py          提示词模板
+backend/
+  main.py                     FastAPI 入口、路由注册、SQLite 生命周期
+  api/
+    interview.py              统一 HTTP 接口、参数校验和状态码
+  services/interview_service/
+    session.py                保存简历、开始面试、恢复会话和提交回答
+    graph.py                  节点注册、连边和答题中断
+    state.py                  面试共享状态
+    router.py                 工作流决策（追问、换题、结束）
+    scoring.py                评价校验与分数计算
+    nodes/                    简历分析、出题、评价、记录和报告等节点
+  clients/llm_client.py       模型配置、文本请求和结构化输出校验
+  prompts/templates.py        提示词模板
   utils/
-    api_errors.py         接口公共异常处理
-  scoring.py              数据契约、评价校验与分数计算
+    pdf_utils.py              简历文本提取
+    api_errors.py             接口公共异常处理
 frontend-web/
   index.html              Vue 页面与交互
   vue.global.prod.js      本地 Vue 运行库
   LICENSE.vue             Vue MIT 许可
 tests/
+  test_interview_api.py    接口和会话恢复测试
   test_scoring.py          离线自动化测试
   run_model_eval.py        可选真实模型评测
 requirements.txt
@@ -104,12 +113,12 @@ python -m venv .venv
 Copy-Item .env.example .env
 ```
 
-编辑 `.env`，填写 `Deepseek_API_KEY`。当前模型名称为 `deepseek-v4-flash`，需确认账户支持；更换模型时修改 `app/main.py` 中的模型配置。
+编辑 `.env`，填写 `Deepseek_API_KEY`。当前模型名称为 `deepseek-v4-flash`，需确认账户支持；更换模型时修改 `backend/clients/llm_client.py` 中的模型配置。
 
-启动后端：
+在项目根目录启动后端：
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.api:app --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 另开终端，在项目根目录启动前端：
@@ -150,7 +159,7 @@ python -m http.server 4000 --bind 127.0.0.1 --directory frontend-web
 .\.venv\Scripts\python.exe -B tests/run_model_eval.py --skip-baseline --output work/model-evaluation.json
 ```
 
-脚本会自动创建输出目录，无需提前建立 `work/`。上述命令只评测当前实现；`--skip-baseline` 避免将当前 HEAD 当作重构前版本重复比较。生成的评测记录用于本地检查，不应上传到仓库。
+脚本会自动创建输出目录，无需提前建立 `work/`。上述命令只评测当前实现；`--skip-baseline` 跳过对照。启用对照需要本地 Git 历史中的 683bd81 评分函数，沿用当前提示词和评分规则。生成的评测记录用于本地检查，不应上传到仓库。
 
 ## 当前限制
 

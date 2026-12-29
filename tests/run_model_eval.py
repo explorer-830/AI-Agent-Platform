@@ -14,8 +14,11 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
-from test_scoring import load_workflow
+from unittest.mock import patch
+from backend.clients import llm_client
+from backend.services.interview_service.nodes.evaluate_answer import evaluate_answer
+from backend.services.interview_service.nodes.generate_question import generate_question
+from backend.services.interview_service.nodes.generate_report import generate_report
 
 QUESTION = "企业知识库为什么结合 BM25 和向量检索？请说明两者互补性、结果融合方法，以及如何验证效果。允许使用不同的融合方案。"
 RUBRIC = {
@@ -43,13 +46,31 @@ def main():
     parser.add_argument("--evaluation-only", action="store_true")
     args=parser.parse_args()
     load_dotenv(ROOT / ".env")
-    workflow=load_workflow()
-    workflow.client=OpenAI(api_key=os.getenv("Deepseek_API_KEY"),base_url="https://api.deepseek.com",timeout=60,max_retries=0)
-    baseline_source=subprocess.check_output(["git","show","HEAD:app/main.py"],cwd=ROOT,text=True,encoding="utf-8")
-    original=ast.parse(baseline_source)
-    baseline_nodes=[node for node in original.body if isinstance(node,ast.FunctionDef) and node.name=="evaluate_answer"]
-    baseline_namespace={"client":workflow.client,"json":json,"logger":logging.getLogger("baseline"),"InterviewState":dict}
-    exec(compile(ast.Module(body=baseline_nodes,type_ignores=[]),"baseline_evaluate","exec"),baseline_namespace)
+    client = OpenAI(api_key=os.getenv("Deepseek_API_KEY"), base_url="https://api.deepseek.com",
+                    timeout=60, max_retries=0)
+    with client, patch.object(llm_client, "get_client", return_value=client):
+        run_cases(args, client)
+
+
+def load_baseline(client):
+    """Use the last pre-split revision only for optional comparison."""
+    source = subprocess.check_output(
+        ["git", "show", "683bd81:app/main.py"], cwd=ROOT, text=True, encoding="utf-8"
+    )
+    functions = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+                 and node.name in {"request_json", "get_question_rubric", "evaluate_answer"}]
+    from backend.services.interview_service import scoring
+    from backend.prompts import templates
+    namespace = dict(vars(scoring), client=client, json=json, logger=logging.getLogger("baseline"),
+                     InterviewState=dict, prompts=templates)
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "baseline", "exec"), namespace)
+    return namespace["evaluate_answer"]
+
+
+def run_cases(args, client):
+    evaluators = [("after", evaluate_answer)]
+    if not args.skip_baseline:
+        evaluators.insert(0, ("before", load_baseline(client)))
     rows=[]
     for name,answer in CASES:
         if args.case and name not in args.case:
@@ -57,9 +78,7 @@ def main():
         print("CASE",name,flush=True)
         state={"curr_question":QUESTION,"curr_answer":answer,"curr_rubric":RUBRIC}
         row={"case":name,"answer":answer}
-        for label,fn in [("before",baseline_namespace["evaluate_answer"]),("after",workflow.evaluate_answer)]:
-            if label == "before" and args.skip_baseline:
-                continue
+        for label, fn in evaluators:
             try:
                 row[label]=fn(state)["curr_evaluation"]
                 print(label,"score",row[label]["score"],"kind",row[label].get("answer_kind"),flush=True)
@@ -73,11 +92,11 @@ def main():
         if any("error_type" in row["after"] for row in rows):
             raise SystemExit(1)
         return
-    generation=workflow.generate_question({"candidate_analysis":"候选人实现过BM25、向量检索和RRF的企业知识库，目标岗位是AI应用开发实习。", "prev_data":[], "next_action":"", "curr_topic":"RAG"})
+    generation=generate_question({"candidate_analysis":"候选人实现过BM25、向量检索和RRF的企业知识库，目标岗位是AI应用开发实习。", "prev_data":[], "next_action":"", "curr_topic":"RAG"})
     print("question_generation_validated",flush=True)
     evaluated_history=[{"round":index,"question":QUESTION,"answer":row["answer"],"rubric":RUBRIC,"evaluation":row["after"]}
                        for index,row in enumerate(rows,1) if "score" in row["after"]]
-    report=workflow.generate_report({"prev_data":evaluated_history}) if evaluated_history else None
+    report=generate_report({"prev_data":evaluated_history}) if evaluated_history else None
     output={"question":QUESTION,"rubric":RUBRIC,"cases":rows,"generated_question":generation,
             "report":json.loads(report["final_report"]) if report else None,
             "limitations":"Synthetic single run; not a benchmark or proof of general improvement. Baseline default temperature, new evaluation temperature=0."}
